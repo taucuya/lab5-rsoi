@@ -2,33 +2,79 @@ name: GitHub Classroom Workflow
 on:
   push:
     branches: [ master ]
+  workflow_dispatch:
+
 jobs:
   build:
     name: Autograding
     runs-on: ubuntu-latest
+    env:
+      # нужны любой команде docker compose (в т.ч. build) — см. x-auth в docker-compose.yml
+      AUTH_ISSUER: ${{ secrets.AUTH_ISSUER }}
+      AUTH_AUDIENCE: ${{ secrets.AUTH_AUDIENCE }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # Сборка приложения + прогон unit-тестов (требование 4)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run unit tests
+        run: |
+          for svc in gateway flight-service ticket-service bonus-service; do
+            echo "::group::unit tests: $svc"
+            pip install -q -r "$svc/requirements.txt" -r "$svc/requirements-dev.txt"
+            pytest -q "$svc/tests"
+            echo "::endgroup::"
+          done
+
       - uses: docker/setup-buildx-action@v2
 
-      # TODO build, publish to docker hub, deploy to k8s
+      # Сборка docker-образов всех сервисов (каждый сервис в docker — требование 3)
+      - name: Build docker images
+        run: docker compose build
+
+      # Запуск всех сервисов + PostgreSQL; AUTH_ISSUER — адрес Identity Provider (Auth0)
+      - name: Start services
+        env:
+          AUTH_CLIENT_ID: ${{ secrets.IDP_CLIENT_ID }}
+          AUTH_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+        run: docker compose up -d --wait --wait-timeout 180
+
+      # Заполнение Postman-файлов значениями из секретов IdP
+      # (environment.json и collection.json в репозитории — нетронутый шаблон)
+      - name: Prepare Postman environment
+        env:
+          IDENTITY_PROVIDER_URL: ${{ secrets.AUTH_ISSUER }}
+          IDP_USERNAME: ${{ secrets.IDP_USERNAME }}
+          IDP_PASSWORD: ${{ secrets.IDP_PASSWORD }}
+          IDP_CLIENT_ID: ${{ secrets.IDP_CLIENT_ID }}
+          IDP_CLIENT_SECRET: ${{ secrets.IDP_CLIENT_SECRET }}
+        run: python3 scripts/prepare_env.py
 
       - name: Run API Tests
         uses: matt-ball/newman-action@master
         with:
-          collection: <variant>/postman/collection.json
-          environment: <variant>/postman/environment.json
+          collection: v1/postman/collection.json
+          environment: v1/postman/environment.json
           delayRequest: 100
           reporters: '[ "cli" ]'
+
+      # education/autograding запускает newman из autograding.json — ставим его и на runner
+      - name: Install Newman (for autograding)
+        run: npm install -g newman
 
       - uses: education/autograding@v1
         id: autograder
         continue-on-error: true
 
       - name: Github auto grader mark
+        if: always()
         uses: Romanow/google-sheet-autograder-marker@v1.0
+        continue-on-error: true  # шаг падает без секрета GOOGLE_API_KEY, не влияя на результат
         with:
           google_token: ${{secrets.GOOGLE_API_KEY}}
           sheet_id: "1xkgjUX6Qmk7rdJG-QPOToav-HWWtthJjnShIKnw3oIY"

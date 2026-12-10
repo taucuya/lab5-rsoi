@@ -1,0 +1,105 @@
+# Общие настройки авторизации для всех сервисов (как в .env вашего проекта).
+# Значения берутся из .env в корне (см. .env.example).
+x-auth: &auth
+  AUTH_ISSUER: ${AUTH_ISSUER:?Задайте AUTH_ISSUER в .env — домен IdP, например https://dev-xxxxx.us.auth0.com}
+  AUTH_AUDIENCE: ${AUTH_AUDIENCE:?Задайте AUTH_AUDIENCE в .env — Identifier API, например https://lab5-api}
+
+services:
+  postgres:
+    image: library/postgres:13
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "postgres"
+      POSTGRES_DB: postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./postgres/:/docker-entrypoint-initdb.d/
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  gateway:
+    build: ./gateway
+    image: ${DOCKERHUB_USERNAME:-local}/gateway:latest
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *auth
+      FLIGHT_SERVICE_URL: "http://flight-service:8060"
+      TICKET_SERVICE_URL: "http://ticket-service:8070"
+      BONUS_SERVICE_URL: "http://bonus-service:8050"
+      AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-}
+      AUTH_CLIENT_SECRET: ${AUTH_CLIENT_SECRET:-}
+    depends_on:
+      flight-service:
+        condition: service_healthy
+      ticket-service:
+        condition: service_healthy
+      bonus-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8080/manage/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  flight-service:
+    build: ./flight-service
+    image: ${DOCKERHUB_USERNAME:-local}/flight-service:latest
+    environment:
+      <<: *auth
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: program
+      DB_PASSWORD: test
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8060/manage/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ticket-service:
+    build: ./ticket-service
+    image: ${DOCKERHUB_USERNAME:-local}/ticket-service:latest
+    environment:
+      <<: *auth
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: program
+      DB_PASSWORD: test
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8070/manage/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  bonus-service:
+    build: ./bonus-service
+    image: ${DOCKERHUB_USERNAME:-local}/bonus-service:latest
+    environment:
+      <<: *auth
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: program
+      DB_PASSWORD: test
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8050/manage/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  db-data:

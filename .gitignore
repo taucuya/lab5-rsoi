@@ -1234,3 +1234,10 @@ buildNumber.properties
 .mvn/timing.properties
 # https://github.com/takari/maven-wrapper#usage-without-binary-jar
 .mvn/wrapper/maven-wrapper.jar
+# Исключения для ЛР5: шаблонный .gitignore содержит правило [Ss]cripts,
+# которое скрывает init-скрипты PostgreSQL и скрипт подготовки окружения CI.
+!scripts/
+!scripts/*.py
+!postgres/scripts/
+!postgres/scripts/*.sql
+.env
